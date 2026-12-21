@@ -14,11 +14,26 @@
       ];
     in
     {
-      # A pure library over a consumer's facts (no module, no package): `lib.homes.layout facts host`.
+      # Pure library over a consumer's facts (`lib.homes.layout`, `lib.homes.layoutWithVms`) plus
+      # shared NixOS and system-manager modules.
       lib.homes = import ./lib/homes.nix { };
+
+      nixosModules = {
+        default = ./modules/default.nix;
+        homes = ./modules/homes.nix;
+      };
+
+      systemManagerModules = {
+        default = ./modules/default.nix;
+        homes = ./modules/homes.nix;
+      };
 
       checks = forAllSystems (system: {
         homes-eval = import ./checks/homes-eval.nix { pkgs = nixpkgs.legacyPackages.${system}; };
+        homes-module-eval = import ./checks/homes-module-eval.nix {
+          pkgs = nixpkgs.legacyPackages.${system};
+          homesModule = self.nixosModules.default;
+        };
       });
 
       formatter = forAllSystems (system: nixpkgs.legacyPackages.${system}.nixfmt);

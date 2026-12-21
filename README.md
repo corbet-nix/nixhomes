@@ -4,7 +4,8 @@
 system, kind and the hosts it lives on). The library derives everything else, the same way for every
 operating system: the home datasets, the app-data volumes, the drives each system is given, the
 dataset rows for a dataset plane, the rights of every top directory, and a list of errors when the
-facts break the rule. It is pure Nix (builtins only; no module, no package).
+facts break the rule. The library is pure Nix (builtins only), and the flake also exports shared
+NixOS and system-manager modules (`nixosModules.default`, `systemManagerModules.default`, and `.homes`).
 
 ## The rule: what every system gets
 
@@ -124,11 +125,56 @@ explicit `facts.systems`, calls `layout`, and exposes per-domain drive lookups a
 Disks with empty `domains` or a purpose in `excludePurposes` are ignored. Collisions between a VM
 domain and another system name, or between two systems declaring the same domain on a host, throw.
 
+## Module (`nixosModules.default` / `systemManagerModules.default`)
+
+The shared module works on both NixOS and system-manager (the same file is exported under
+`nixosModules.{default,homes}` and `systemManagerModules.{default,homes}`):
+
+```nix
+{
+  imports = [ inputs.nixhomes.nixosModules.default ]; # or systemManagerModules.default
+
+  nixhomes = {
+    enable = true;
+    host = "server";
+    facts = import ./homes-values.nix;
+    # optional: derive VM systems and domain-keyed drives via lib.homes.layoutWithVms
+    vmDisks = [ ];
+    seatPurposes = [ "headless" "gpu" ];
+    excludePurposes = [ "golden" ];
+    tmpfiles.enable = true;
+  };
+}
+```
+
+| Option | Default | Effect |
+|---|---|---|
+| `nixhomes.enable` | `false` | Enables layout resolution, rule assertions, and optional tmpfiles rules |
+| `nixhomes.host` | (required) | Host key in `nixhomes.facts` to resolve |
+| `nixhomes.facts` | `{ }` | Consumer homes facts attrset (same shape as [`examples/values.nix`](examples/values.nix)) |
+| `nixhomes.vmDisks` | `[ ]` | Optional VM disk rows passed to `lib.homes.layoutWithVms` |
+| `nixhomes.seatPurposes` | `[ "headless" "gpu" ]` | VM disk purposes that collapse into a per-OS seat system |
+| `nixhomes.excludePurposes` | `[ "golden" ]` | VM disk purposes excluded from becoming systems |
+| `nixhomes.tmpfiles.enable` | `true` | Emit `systemd.tmpfiles.rules` for home rights and volume aliases |
+| `nixhomes.resolved` | (read-only) | Resolved layout for `nixhomes.host`, or `{ }` when disabled |
+
+When enabled, the module:
+
+- adds an assertion checking `config.nixhomes.resolved.errors == [ ]` (prefixed with `nixhomes (<host>): `);
+- emits `systemd.tmpfiles.rules` when `nixhomes.tmpfiles.enable` is true:
+  - `z <path> <mode> <owner> <group> -` for each home with non-null `rights` (adjusts owner and mode of an existing directory and never creates a directory on an unmounted dataset);
+  - `L <path> - - - - <target>` for each entry in `resolved.aliases` (creates a relative symlink when the path is free and never replaces an existing directory or file).
+
 ## Checks
 
 [`checks/homes-eval.nix`](checks/homes-eval.nix) resolves the placeholder facts on two hosts and
 asserts that every system has its three pieces, that nothing exists the rule did not produce, that a
 new operating system needs only a row, and that every fact breaking the rule is reported.
+
+[`checks/homes-module-eval.nix`](checks/homes-module-eval.nix) evaluates the shared module with
+`lib.evalModules` and checks the disabled state, the exact `systemd.tmpfiles.rules` list on
+`server` (including omission of `shared/desktop`), `tmpfiles.enable = false`, `vmDisks` domain
+keys, and the negative assertion case for broken facts.
 
 ## Licence
 
