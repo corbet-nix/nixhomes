@@ -21,12 +21,17 @@ let
           type = lib.types.listOf lib.types.str;
           default = [ ];
         };
+        systemd.services = lib.mkOption {
+          type = lib.types.attrsOf lib.types.attrs;
+          default = { };
+        };
       };
     };
 
   eval =
     cfg:
     (lib.evalModules {
+      specialArgs = { inherit pkgs; };
       modules = [
         stubModule
         homesModule

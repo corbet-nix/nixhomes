@@ -4,8 +4,9 @@
 system, kind and the hosts it lives on). The library derives everything else, the same way for every
 operating system: the home datasets, the app-data volumes, the drives each system is given, the
 dataset rows for a dataset plane, the rights of every top directory, and a list of errors when the
-facts break the rule. The library is pure Nix (builtins only), and the flake also exports shared
-NixOS and system-manager modules (`nixosModules.default`, `systemManagerModules.default`, and `.homes`).
+facts break the rule. The library is pure Nix (builtins only), and the flake also exports the
+app-data ensure script helper (`lib.appDataEnsure`) plus shared NixOS and system-manager modules
+(`nixosModules.{default,homes,appDataEnsure}`, `systemManagerModules.{default,homes,appDataEnsure}`).
 
 ## The rule: what every system gets
 
@@ -127,8 +128,8 @@ domain and another system name, or between two systems declaring the same domain
 
 ## Module (`nixosModules.default` / `systemManagerModules.default`)
 
-The shared module works on both NixOS and system-manager (the same file is exported under
-`nixosModules.{default,homes}` and `systemManagerModules.{default,homes}`):
+The shared modules work on both NixOS and system-manager (the same files are exported under
+`nixosModules.{default,homes,appDataEnsure}` and `systemManagerModules.{default,homes,appDataEnsure}`):
 
 ```nix
 {
@@ -165,6 +166,48 @@ When enabled, the module:
   - `z <path> <mode> <owner> <group> -` for each home with non-null `rights` (adjusts owner and mode of an existing directory and never creates a directory on an unmounted dataset);
   - `L <path> - - - - <target>` for each entry in `resolved.aliases` (creates a relative symlink when the path is free and never replaces an existing directory or file).
 
+### App-data volume ensure (`nixhomes.appDataEnsure`)
+
+`modules/app-data-ensure.nix` (included in `default`, also exported as `.appDataEnsure`) creates a
+`systemd` oneshot service (`Type = "oneshot"`, `RemainAfterExit = true`) built from
+`lib.appDataEnsure.mkAppDataEnsureScript`. It derives the parent dataset, volumes, rights, and
+aliases from `config.nixhomes.resolved`:
+
+```nix
+nixhomes.appDataEnsure = {
+  enable = true;
+  zfsBin = "/usr/bin/zfs"; # or "${config.boot.zfs.package}/bin/zfs" on NixOS
+  after = [ "zfs-mount.service" ];
+  conditionKernelCommandLine = "root=ZFS=tank/root";
+};
+```
+
+| Option | Default | Effect |
+|---|---|---|
+| `nixhomes.appDataEnsure.enable` | `false` | Enables the idempotent ZFS app-data volume ensure unit (requires `nixhomes.enable = true`) |
+| `nixhomes.appDataEnsure.serviceName` | `"app-data-ensure"` | Systemd service name for the ensure unit |
+| `nixhomes.appDataEnsure.zfsBin` | (required) | Absolute path to the `zfs` executable |
+| `nixhomes.appDataEnsure.after` | `[ "zfs-mount.service" ]` | Units after which the ensure service runs |
+| `nixhomes.appDataEnsure.wants` | `[ ]` | Units wanted by the ensure service |
+| `nixhomes.appDataEnsure.wantedBy` | `[ "multi-user.target" ]` | Targets pulling in the ensure service |
+| `nixhomes.appDataEnsure.conditionKernelCommandLine` | `null` | Optional `ConditionKernelCommandLine` guard |
+
+The generated script runs with `set -euo pipefail` and fails closed:
+
+1. Aborts non-zero if `resolved.appDataRoot` is not mounted.
+2. Aborts non-zero if an alias dataset `<appDataRoot>/<alias>` exists while its target `<appDataRoot>/<target>` does not (must be renamed first).
+3. Creates missing volumes with `zfs create` (no properties, inheriting parent properties), mounts any unmounted volume, and applies `chown`/`chmod` when `rights != null`.
+4. Creates relative alias symlinks when the link path is missing or already a symlink; otherwise warns on stderr and leaves the existing entry untouched.
+
+To build the script directly without the module, call:
+
+```nix
+inputs.nixhomes.lib.appDataEnsure.mkAppDataEnsureScript {
+  inherit lib pkgs resolved;
+  zfsBin = "/usr/bin/zfs";
+}
+```
+
 ## Checks
 
 [`checks/homes-eval.nix`](checks/homes-eval.nix) resolves the placeholder facts on two hosts and
@@ -175,6 +218,12 @@ new operating system needs only a row, and that every fact breaking the rule is 
 `lib.evalModules` and checks the disabled state, the exact `systemd.tmpfiles.rules` list on
 `server` (including omission of `shared/desktop`), `tmpfiles.enable = false`, `vmDisks` domain
 keys, and the negative assertion case for broken facts.
+
+[`checks/app-data-ensure.nix`](checks/app-data-ensure.nix) evaluates `nixhomes.appDataEnsure` with
+`lib.evalModules`, runs `shellcheck` on the rendered ensure scripts, and exercises all five
+behavioral cases (unmounted parent, unrenamed alias dataset, fresh creation/mount/rights/alias,
+idempotent rerun, and preserving a real directory at an alias path) with stateful fake `zfs` and
+recording `chown` stubs.
 
 ## Licence
 

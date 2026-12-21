@@ -14,18 +14,24 @@
       ];
     in
     {
-      # Pure library over a consumer's facts (`lib.homes.layout`, `lib.homes.layoutWithVms`) plus
-      # shared NixOS and system-manager modules.
-      lib.homes = import ./lib/homes.nix { };
+      # Pure library over a consumer's facts (`lib.homes.layout`, `lib.homes.layoutWithVms`),
+      # app-data ensure script helper (`lib.appDataEnsure.mkAppDataEnsureScript`), and shared
+      # NixOS and system-manager modules.
+      lib = {
+        homes = import ./lib/homes.nix { };
+        appDataEnsure = import ./lib/app-data-ensure.nix;
+      };
 
       nixosModules = {
         default = ./modules/default.nix;
         homes = ./modules/homes.nix;
+        appDataEnsure = ./modules/app-data-ensure.nix;
       };
 
       systemManagerModules = {
         default = ./modules/default.nix;
         homes = ./modules/homes.nix;
+        appDataEnsure = ./modules/app-data-ensure.nix;
       };
 
       checks = forAllSystems (system: {
@@ -33,6 +39,10 @@
         homes-module-eval = import ./checks/homes-module-eval.nix {
           pkgs = nixpkgs.legacyPackages.${system};
           homesModule = self.nixosModules.default;
+        };
+        app-data-ensure = import ./checks/app-data-ensure.nix {
+          pkgs = nixpkgs.legacyPackages.${system};
+          defaultModule = self.nixosModules.default;
         };
       });
 

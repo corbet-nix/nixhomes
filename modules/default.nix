@@ -2,5 +2,6 @@
 {
   imports = [
     ./homes.nix
+    ./app-data-ensure.nix
   ];
 }
