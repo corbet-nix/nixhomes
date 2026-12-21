@@ -5,8 +5,10 @@ system, kind and the hosts it lives on). The library derives everything else, th
 operating system: the home datasets, the app-data volumes, the drives each system is given, the
 dataset rows for a dataset plane, the rights of every top directory, and a list of errors when the
 facts break the rule. The library is pure Nix (builtins only), and the flake also exports the
-app-data ensure script helper (`lib.appDataEnsure`) plus shared NixOS and system-manager modules
-(`nixosModules.{default,homes,appDataEnsure}`, `systemManagerModules.{default,homes,appDataEnsure}`).
+app-data ensure script helper (`lib.appDataEnsure`), home bind-mount view helper
+(`lib.view.mkViewScripts`), plus shared NixOS and system-manager modules
+(`nixosModules.{default,homes,appDataEnsure,shareView}`,
+`systemManagerModules.{default,homes,appDataEnsure,shareView}`).
 
 ## The rule: what every system gets
 
@@ -208,6 +210,52 @@ inputs.nixhomes.lib.appDataEnsure.mkAppDataEnsureScript {
 }
 ```
 
+### Home bind-mount views (`nixhomes.shareViews`)
+
+`modules/share-view.nix` (included in `default`, also exported as `.shareView`) projects a source
+home directory into a runtime view with `mount --rbind`, masks each `hiddenPaths` entry with an
+empty read-only bind (`ro,nosuid,nodev,noexec`), and serves it as a `systemd` oneshot service
+(`Type = "oneshot"`, `RemainAfterExit = true`). It uses only standard tools (`util-linux` mount
+and umount, `coreutils` install and realpath); there is no custom daemon. All hidden paths are
+supplied by the consumer — no private paths are built in.
+
+```nix
+nixhomes.shareViews.vm-share-view = {
+  source = "/home/alice";
+  hiddenPaths = [ ".ssh" ".gnupg" ".config/example-token" ];
+};
+```
+
+| Option | Default | Effect |
+|---|---|---|
+| `nixhomes.shareViews.<name>.enable` | `true` | Declare this view service |
+| `nixhomes.shareViews.<name>.serviceName` | `<name>` | Systemd unit name for this view |
+| `nixhomes.shareViews.<name>.source` | (required) | Source home directory path to project into the view |
+| `nixhomes.shareViews.<name>.hiddenPaths` | `[ ]` | Relative paths below `source` masked with empty read-only nodes inside the view |
+| `nixhomes.shareViews.<name>.viewDir` | `"/run/<name>"` | Runtime parent directory holding the view and its empty mask nodes |
+| `nixhomes.shareViews.<name>.viewHome` | `"<viewDir>/home"` | Mounted view directory path served to consumers |
+| `nixhomes.shareViews.<name>.description` | `"Home view <name> of <source> with hidden paths masked"` | Systemd unit description |
+| `nixhomes.shareViews.<name>.after` | `[ "local-fs.target" ]` | Units after which the view is mounted |
+| `nixhomes.shareViews.<name>.wantedBy` | `[ "multi-user.target" ]` | Targets pulling in the view service |
+
+The generated up script also clears a stale mount first (`umount -R -l` when the view is already a
+mountpoint), makes the rbind slave (`mount --make-rslave`), skips hidden paths the source does not
+have, refuses to hide anything resolving outside the view, and fails closed (non-zero, with the
+path named) when a hidden path is neither a directory nor a regular file or when the verifying
+`findmnt` check fails. Hidden paths must be non-empty relative paths: absolute paths, `""`, `"."`,
+and any `".."` segment are rejected by module assertion.
+
+To build the up/down scripts directly without the module, call:
+
+```nix
+inputs.nixhomes.lib.view.mkViewScripts {
+  inherit lib pkgs;
+  source = "/home/alice";
+  hiddenPaths = [ ".ssh" ];
+  # viewDir ? "/run/vm-share-view"; viewHome ? "${viewDir}/home"; name ? "vm-share-view";
+}
+```
+
 ## Checks
 
 [`checks/homes-eval.nix`](checks/homes-eval.nix) resolves the placeholder facts on two hosts and
@@ -224,6 +272,12 @@ keys, and the negative assertion case for broken facts.
 behavioral cases (unmounted parent, unrenamed alias dataset, fresh creation/mount/rights/alias,
 idempotent rerun, and preserving a real directory at an alias path) with stateful fake `zfs` and
 recording `chown` stubs.
+
+[`checks/share-view.nix`](checks/share-view.nix) evaluates `nixhomes.shareViews` with
+`lib.evalModules`, runs `shellcheck` on the rendered up/down scripts, and exercises six behavioral
+cases (happy path with directory/file/missing hidden paths, stale-mount rebuild, symlink escaping
+outside the view, fail-closed on `findmnt` failure, fail-closed on a FIFO, and both `viewDown`
+states) with stubbed `mount`, `umount`, `mountpoint`, and `findmnt` binaries.
 
 ## Licence
 

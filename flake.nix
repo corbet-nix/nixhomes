@@ -20,18 +20,21 @@
       lib = {
         homes = import ./lib/homes.nix { };
         appDataEnsure = import ./lib/app-data-ensure.nix;
+        view = import ./lib/view.nix;
       };
 
       nixosModules = {
         default = ./modules/default.nix;
         homes = ./modules/homes.nix;
         appDataEnsure = ./modules/app-data-ensure.nix;
+        shareView = ./modules/share-view.nix;
       };
 
       systemManagerModules = {
         default = ./modules/default.nix;
         homes = ./modules/homes.nix;
         appDataEnsure = ./modules/app-data-ensure.nix;
+        shareView = ./modules/share-view.nix;
       };
 
       checks = forAllSystems (system: {
@@ -41,6 +44,10 @@
           homesModule = self.nixosModules.default;
         };
         app-data-ensure = import ./checks/app-data-ensure.nix {
+          pkgs = nixpkgs.legacyPackages.${system};
+          defaultModule = self.nixosModules.default;
+        };
+        share-view = import ./checks/share-view.nix {
           pkgs = nixpkgs.legacyPackages.${system};
           defaultModule = self.nixosModules.default;
         };

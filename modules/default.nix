@@ -3,5 +3,6 @@
   imports = [
     ./homes.nix
     ./app-data-ensure.nix
+    ./share-view.nix
   ];
 }
