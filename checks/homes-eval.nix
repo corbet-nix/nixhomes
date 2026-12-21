@@ -39,8 +39,29 @@ let
     in
     own && owners && volume;
 
+  # strip lambda attributes so two resolved layouts can be compared with `==`
+  dataOf = l: builtins.removeAttrs l [ "dataset" "path" "appDataPath" "appDataDataset" ];
+  vmFacts = facts // {
+    systems = builtins.removeAttrs facts.systems [ "win" ];
+    systemExceptions."dev-0/win".dirs = {
+      home.mode = "0750";
+      win.mode = "0770";
+    };
+  };
+  vmDisks = [
+    { purpose = "headless"; os = "win"; hosts = [ "server" "laptop" ]; domains = [ "win" ]; }
+    { purpose = "gpu"; os = "win"; hosts = [ "server" ]; domains = [ "win-gpu" ]; }
+    { purpose = "golden"; os = "win"; hosts = [ "server" ]; domains = [ "win-golden" ]; }
+    { purpose = "scratch"; os = "bsd"; hosts = [ "server" ]; domains = [ ]; }
+    { purpose = "dev-0"; os = "win"; hosts = [ "server" ]; domains = [ "win-dev-0" ]; }
+  ];
+  vmServer = homes.layoutWithVms { facts = vmFacts; host = "server"; inherit vmDisks; };
+  vmLaptop = homes.layoutWithVms { facts = vmFacts; host = "laptop"; inherit vmDisks; };
+
   results = [
     (eq server.root "/tank/homes" "the tree root")
+    (eq server.appDataRoot "tank/apps/data" "the app-data root dataset")
+    (eq server.appData.win.rights { owner = "alice"; group = "alice"; mode = "2750"; } "per-volume rights on appData")
     (eq server.errors [ ] "the example facts follow the rule on the server")
     (eq laptop.errors [ ] "the example facts follow the rule on the laptop")
 
@@ -128,6 +149,40 @@ let
     (expect (broken (f: f // { os = f.os // { win.letters = { home = "H"; win = "w"; }; }; }) != [ ]) "a capital drive letter is reported")
     (expect (broken (f: f // { categories = f.categories // { music = f.categories.music // { scope = "elsewhere"; }; tools = f.categories.tools // { scope = "elsewhere"; }; }; }) != [ ]) "a scope that delivers nothing is reported")
     (expect (throws (homes.layout facts "nowhere")) "an unknown host is refused")
+
+    # layoutWithVms: VM systems and per-domain drive lookups
+    (eq (dataOf (homes.layoutWithVms { inherit facts; host = "server"; vmDisks = [ ]; })) (dataOf server) "layoutWithVms with empty vmDisks matches layout")
+    (eq vmServer.errors [ ] "layoutWithVms follows the rule on the server")
+    (eq vmLaptop.errors [ ] "layoutWithVms follows the rule on the laptop")
+    (eq vmServer.systems.win { os = "win"; kind = "seat"; volume = "win"; } "seat disks merge into one seat system on server")
+    (eq vmLaptop.systems.win { os = "win"; kind = "seat"; volume = "win"; } "seat disks merge into one seat system on laptop")
+    (expect (vmServer.drives ? win) "seat drive win exists on server")
+    (eq vmServer.drives."win-gpu" vmServer.drives.win "gpu seat domain maps to win seat drives on server")
+    (expect (!(vmLaptop.drives ? "win-gpu")) "gpu seat domain is absent on laptop")
+    (expect (!(vmServer.systems ? "golden/win") && !(vmServer.drives ? "golden/win") && !(vmServer.drives ? "win-golden")) "excluded golden disk produces no system or drive key")
+    (expect (!(vmServer.systems ? "scratch/bsd") && !(vmServer.drives ? "scratch/bsd")) "domainless disk produces no system or drive key")
+    (eq vmServer.systems."dev-0/win" { os = "win"; kind = "use"; volume = "win"; } "use-case disk creates a use system")
+    (eq vmServer.homes."dev-0/win".dirs.home.mode "0750" "systemExceptions merges home dir mode")
+    (eq vmServer.homes."dev-0/win".dirs.win.mode "0770" "systemExceptions merges win dir mode")
+    (eq vmServer.drives."win-dev-0" vmServer.drives."dev-0/win" "use-case domain maps to its system drives")
+    (expect (throws (homes.layoutWithVms {
+      facts = vmFacts // { systemExceptions = { "ghost/win".dirs.home.mode = "0750"; }; };
+      host = "server";
+      inherit vmDisks;
+    })) "systemExceptions naming an unknown VM system throws")
+    (expect (throws (homes.layoutWithVms {
+      facts = vmFacts;
+      host = "server";
+      vmDisks = vmDisks ++ [ { purpose = "dev-1"; os = "win"; hosts = [ "server" ]; domains = [ "host" ]; } ];
+    })) "VM domain colliding with another system name throws")
+    (expect (throws (homes.layoutWithVms {
+      facts = builtins.removeAttrs vmFacts [ "systemExceptions" ];
+      host = "server";
+      vmDisks = [
+        { purpose = "dev-0"; os = "win"; hosts = [ "server" ]; domains = [ "win-shared" ]; }
+        { purpose = "dev-1"; os = "win"; hosts = [ "server" ]; domains = [ "win-shared" ]; }
+      ];
+    })) "two VM systems declaring the same domain on one host throws")
   ];
 in
 pkgs.runCommand "homes-eval" { } ''

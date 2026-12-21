@@ -37,8 +37,9 @@
 #   seatView          = <name>                                     the view every seat gets
 #   extraHomes.<name> = { hosts = [ ]; reason; properties ? { }; rights ? null; }   a home that belongs to no system (a category's source)
 #
-# Derived per host: `homes`, `appData`, `aliases` (a link `<appData>/<alias>` -> `<volume>` per declared alias), `drives.<system>.<tag>` (host/container: `home`; seat: `home` (the view), `<volume>`, `state`; use:
+# Derived per host: `appDataRoot`, `homes`, `appData` (`dataset`, `path`, `rights`, `aliases`), `aliases` (a link `<appData>/<alias>` -> `<volume>` per declared alias), `drives.<system>.<tag>` (host/container: `home`; seat: `home` (the view), `<volume>`, `state`; use:
 # `state` and its `dirs`), `catalog` (nixfs rows), `rights` and `errors` (empty when the facts follow the rule).
+# `layoutWithVms` derives VM systems and per-domain drive lookups from plain `vmDisks` records and optional `facts.systemExceptions`.
 #
 # A name with a slash (`dev-0/win`, `shared/desktop`) is a nested home; its parents are added to the catalog as plain datasets.
 # Names are lowercase throughout (systems, homes, volumes, directories, tags, scopes, letters): file systems and guests disagree on case
@@ -283,6 +284,7 @@ let
     rec {
       inherit (v) host pool;
       root = "/${treeRoot}";
+      appDataRoot = "${v.pool}/${v.appDataRoot}";
       inherit dataset path appDataPath appDataDataset;
 
       homes = mapAttrs' (n: hv: {
@@ -316,6 +318,7 @@ let
         value = {
           dataset = appDataDataset n;
           path = appDataPath n;
+          rights = a.rights;
           aliases = a.aliases;
         };
       }) v.appData;
@@ -389,9 +392,65 @@ let
           filter (c: !(builtins.any (s: s ? home && !(s ? view)) (attrValues (v.consumers.${c}.drives or { })))) (attrNames v.consumers)
         );
     };
-in
-{
-  inherit forHost resolve;
   # the one call most consumers want: the resolved view of `host` in `facts`
   layout = facts: host: resolve (forHost facts host);
+
+  layoutWithVms =
+    {
+      facts,
+      host,
+      vmDisks ? [ ],
+      seatPurposes ? [ "headless" "gpu" ],
+      excludePurposes ? [ "golden" ],
+    }:
+    let
+      isSeat = d: elem d.purpose seatPurposes;
+      isSystem = d: (d.domains or [ ]) != [ ] && !(elem d.purpose excludePurposes);
+      nameOf = d: if isSeat d then d.os else "${d.purpose}/${d.os}";
+      vmSystems = builtins.foldl' (
+        acc: d:
+        let
+          n = nameOf d;
+          before = acc.${n}.hosts or [ ];
+        in
+        acc
+        // {
+          ${n} = {
+            hosts = before ++ filter (h: !(elem h before)) (d.hosts or [ ]);
+            os = d.os;
+            kind = if isSeat d then "seat" else "use";
+          };
+        }
+      ) { } (filter isSystem vmDisks);
+      exceptions = facts.systemExceptions or { };
+      unknown = filter (n: !(hasAttr n vmSystems)) (attrNames exceptions);
+      checkedVmSystems =
+        if unknown != [ ] then
+          throw "homes: systemExceptions names no VM system: ${concatStringsSep ", " unknown}"
+        else
+          mapAttrs' (n: s: {
+            name = n;
+            value = s // (exceptions.${n} or { });
+          }) vmSystems;
+      systems = checkedVmSystems // (facts.systems or { });
+      base = layout (builtins.removeAttrs facts [ "systemExceptions" ] // { inherit systems; }) host;
+      hostDisks = filter (d: isSystem d && elem host (d.hosts or [ ])) vmDisks;
+      domainOwners = builtins.foldl' (
+        acc: e:
+        if hasAttr e.dom systems && e.dom != e.sys then
+          throw "homes: VM domain '${e.dom}' is the name of another system"
+        else if hasAttr e.dom acc && acc.${e.dom} != e.sys then
+          throw "homes: VM domain '${e.dom}' is declared by multiple systems on ${host}"
+        else
+          acc // { ${e.dom} = e.sys; }
+      ) { } (concatMap (d: map (dom: { inherit dom; sys = nameOf d; }) d.domains) hostDisks);
+      domainDrives = mapAttrs' (dom: sys: {
+        name = dom;
+        value = base.drives.${sys};
+      }) domainOwners;
+    in
+    builtins.seq domainOwners (base // { drives = base.drives // domainDrives; });
+in
+{
+  inherit forHost resolve layout layoutWithVms;
 }

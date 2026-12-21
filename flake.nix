@@ -21,6 +21,6 @@
         homes-eval = import ./checks/homes-eval.nix { pkgs = nixpkgs.legacyPackages.${system}; };
       });
 
-      formatter = forAllSystems (system: nixpkgs.legacyPackages.${system}.nixfmt-rfc-style);
+      formatter = forAllSystems (system: nixpkgs.legacyPackages.${system}.nixfmt);
     };
 }

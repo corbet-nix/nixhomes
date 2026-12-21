@@ -98,12 +98,31 @@ field list is in the header of [`lib/homes.nix`](lib/homes.nix).
 |---|---|
 | `systems.<name>` | its operating system, its kind on this host, the name of its volume |
 | `homes.<name>` | dataset, path, mount point, user directory, scopes, the delivered categories, Documents, rights, directories, the consumers that use it, the system it belongs to |
-| `appData.<name>` | dataset, path and aliases of every volume on this host |
+| `appDataRoot` | parent dataset of all per-OS app-data volumes (`<pool>/<appData>`) |
+| `appData.<name>` | dataset, path, `rights` and aliases of every volume on this host |
 | `aliases` | one link per old volume name: `path` (the link), `target` (the volume's name, a relative link) |
 | `drives.<system>.<tag>` | `kind` (`dir` or `view`), `letter`, `path` and what it came from |
 | `catalog` | the tree root, every home, the plain parents of nested homes (`ci` for `ci/win`), the datasets nested in a home, the volumes |
 | `rights` | owner, group and mode of every home, share directory and volume that has them |
 | `errors` | hand-written homes, volumes or consumers; a system without an OS or with an unknown kind; a host or container that gets none of the owner's files; a seat with share directories or without a host system to view; an exception without its reason; a name that is not lowercase; a fact that names something absent |
+
+### VM systems (`layoutWithVms`)
+
+```nix
+lib.homes.layoutWithVms {
+  facts;
+  host;
+  vmDisks ? [ ];
+  seatPurposes ? [ "headless" "gpu" ];
+  excludePurposes ? [ "golden" ];
+}
+```
+
+Derives seat and use-case systems from plain `vmDisks` records (`purpose`, `os`, `hosts`, `domains`),
+merges optional `facts.systemExceptions` into derived systems (throwing on unknown names), overlays
+explicit `facts.systems`, calls `layout`, and exposes per-domain drive lookups at `drives.<domain>`.
+Disks with empty `domains` or a purpose in `excludePurposes` are ignored. Collisions between a VM
+domain and another system name, or between two systems declaring the same domain on a host, throw.
 
 ## Checks
 
