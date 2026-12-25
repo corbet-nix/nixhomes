@@ -51,7 +51,7 @@ Exceptions are values that say so, and the check refuses anything else:
 ## Use
 
 ```nix
-inputs.nixhomes.url = "git+https://git.corbet.ch/corbet-nix/nixhomes-corbet-ch.git";
+inputs.nixhomes.url = "git+https://git.corbet.ch/corbet-nix/nixhomes.git";
 
 # in a host's configuration
 homes = inputs.nixhomes.lib.homes.layout (import ./homes-values.nix) "server";
